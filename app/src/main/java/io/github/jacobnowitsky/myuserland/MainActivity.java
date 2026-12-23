@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -72,7 +73,7 @@ public class MainActivity extends Activity {
             });
         });
         refresh(false);
-        print("My Userland 0.3\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
+        print("My Userland 0.4\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
     }
 
     private interface Job { void run() throws Exception; }
@@ -133,23 +134,63 @@ public class MainActivity extends Activity {
     }
 
     private void download(String address, File target, String sha256) throws Exception {
-        HttpURLConnection link = (HttpURLConnection) new URL(address).openConnection();
-        link.setConnectTimeout(30000);
-        link.setReadTimeout(60000);
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream in = link.getInputStream();
-             OutputStream out = new FileOutputStream(target)) {
-            byte[] buffer = new byte[65536];
-            for (int n; (n = in.read(buffer)) > 0; ) {
-                out.write(buffer, 0, n);
-                digest.update(buffer, 0, n);
+        // Keep what has arrived and continue from there when the connection drops.
+        for (int attempt = 1; ; attempt++) {
+            try {
+                fetch(address, target);
+                break;
+            } catch (IOException e) {
+                long got = target.length() / 1024;
+                if (attempt == 20) throw new IOException("gave up with " + got + " KB: " + e);
+                print("Connection lost at " + got + " KB, retrying (" + attempt + ")...\n");
+                Thread.sleep(3000);
             }
-        } finally {
-            link.disconnect();
+        }
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(target)) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = in.read(buffer)) > 0; ) digest.update(buffer, 0, n);
         }
         StringBuilder hex = new StringBuilder();
         for (byte b : digest.digest()) hex.append(String.format("%02x", b & 0xff));
-        if (!hex.toString().equals(sha256)) throw new IOException("download is damaged, try again");
+        if (!hex.toString().equals(sha256)) {
+            target.delete();
+            throw new IOException("download is damaged, tap Install again");
+        }
+    }
+
+    private void fetch(String address, File target) throws IOException {
+        long have = target.length();
+        HttpURLConnection link = (HttpURLConnection) new URL(address).openConnection();
+        link.setConnectTimeout(30000);
+        link.setReadTimeout(60000);
+        link.setRequestProperty("Accept-Encoding", "identity");
+        if (have > 0) link.setRequestProperty("Range", "bytes=" + have + "-");
+        try {
+            int status = link.getResponseCode();
+            if (status == 416) return; // nothing left to fetch, the checksum decides
+            if (status != 200 && status != 206) throw new IOException("server said " + status);
+            boolean resume = status == 206;
+            long expected = link.getContentLengthLong();
+            if (expected >= 0 && resume) expected += have;
+            long total = resume ? have : 0;
+            long shown = total;
+            try (InputStream in = link.getInputStream();
+                 OutputStream out = new FileOutputStream(target, resume)) {
+                byte[] buffer = new byte[65536];
+                for (int n; (n = in.read(buffer)) > 0; ) {
+                    out.write(buffer, 0, n);
+                    total += n;
+                    if (total - shown >= 2 * 1024 * 1024) {
+                        shown = total;
+                        print(total / 1024 / 1024 + " MB\n");
+                    }
+                }
+            }
+            if (expected >= 0 && total < expected) throw new IOException("download ended early");
+        } finally {
+            link.disconnect();
+        }
     }
 
     private void write(File file, String text) throws IOException {

@@ -7,8 +7,8 @@ android {
         minSdk 26
         // 28 lets proot run programs stored in the app's own folder
         targetSdk 28
-        versionCode 3
-        versionName '0.3'
+        versionCode 4
+        versionName '0.4'
         buildConfigField 'String', 'UBUNTU_URL', "\"${System.getenv('UBUNTU_URL')}\""
         buildConfigField 'String', 'UBUNTU_SHA256', "\"${System.getenv('UBUNTU_SHA256')}\""
     }
