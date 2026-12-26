@@ -1,7 +1,10 @@
 package io.github.jacobnowitsky.myuserland;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -25,12 +28,22 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class MainActivity extends Activity {
+    // Shared by every copy of the screen, so commands and their output survive a redraw
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final StringBuilder log = new StringBuilder();
+    private static final Set<Process> processes = ConcurrentHashMap.newKeySet();
+    private static MainActivity screen;
+    private static int busy;
+    private static boolean installing;
+
     private TextView output;
     private ScrollView scroll;
     private EditText input;
-    private Button install, run;
+    private Button install, run, stop;
     private File rootfs, ready;
     private String libs;
 
@@ -51,6 +64,8 @@ public class MainActivity extends Activity {
         input.setSingleLine(true);
         run = new Button(this);
         run.setText("Run");
+        stop = new Button(this);
+        stop.setText("Stop all commands");
         output = new TextView(this);
         output.setTextIsSelectable(true);
         output.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -60,10 +75,23 @@ public class MainActivity extends Activity {
         page.addView(install);
         page.addView(input);
         page.addView(run);
+        page.addView(stop);
         page.addView(scroll);
         setContentView(page);
 
-        install.setOnClickListener(v -> task(this::installUbuntu));
+        install.setOnClickListener(v -> {
+            installing = true;
+            task(() -> {
+                try {
+                    installUbuntu();
+                } finally {
+                    main.post(() -> installing = false);
+                }
+            });
+        });
+        stop.setOnClickListener(v -> {
+            for (Process process : processes) process.destroy();
+        });
         run.setOnClickListener(v -> {
             String command = input.getText().toString().trim();
             if (command.isEmpty()) return;
@@ -72,41 +100,63 @@ public class MainActivity extends Activity {
                 print("exit code " + ubuntu(command) + "\n");
             });
         });
-        refresh(false);
-        print("My Userland 0.5\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
+        screen = this;
+        if (log.length() == 0) {
+            print("My Userland 0.6\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
+        }
+        show();
+        refresh();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (screen == this) screen = null;
+        super.onDestroy();
     }
 
     private interface Job { void run() throws Exception; }
 
+    // Called on the screen thread. The service keeps the app alive until every job ends.
     private void task(Job job) {
-        refresh(true);
+        busy++;
+        startService(new Intent(this, KeepAliveService.class));
+        refresh();
         new Thread(() -> {
             try {
                 job.run();
             } catch (Exception e) {
                 print("Error: " + e + "\n");
             }
-            runOnUiThread(() -> refresh(false));
+            main.post(() -> {
+                if (--busy == 0) {
+                    getApplicationContext().stopService(
+                            new Intent(getApplicationContext(), KeepAliveService.class));
+                }
+                if (screen != null) screen.refresh();
+            });
         }).start();
     }
 
-    private void refresh(boolean busy) {
-        install.setEnabled(!busy && !ready.exists());
-        run.setEnabled(!busy && ready.exists());
-        if (busy) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    private void refresh() {
+        install.setEnabled(!installing && !ready.exists());
+        run.setEnabled(ready.exists());
+        stop.setEnabled(busy > 0);
+        if (busy > 0) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
-    private void print(String text) {
-        runOnUiThread(() -> {
-            output.append(text);
+    private static void print(String text) {
+        main.post(() -> {
+            log.append(text);
             // keep the screen log from growing without limit
-            if (output.length() > 40000) {
-                CharSequence all = output.getText();
-                output.setText(all.subSequence(all.length() - 20000, all.length()));
-            }
-            scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_DOWN));
+            if (log.length() > 40000) log.delete(0, log.length() - 20000);
+            if (screen != null) screen.show();
         });
+    }
+
+    private void show() {
+        output.setText(log);
+        scroll.post(() -> scroll.fullScroll(ScrollView.FOCUS_DOWN));
     }
 
     private void installUbuntu() throws Exception {
@@ -219,10 +269,13 @@ public class MainActivity extends Activity {
         env.put("PROOT_LOADER", libs + "/libproot-loader.so");
         env.put("PROOT_TMP_DIR", getCacheDir().getPath());
         Process process = builder.start();
+        processes.add(process);
         process.getOutputStream().close(); // no keyboard input yet
         try (Reader reader = new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8)) {
             char[] buffer = new char[2048];
             for (int n; (n = reader.read(buffer)) > 0; ) print(new String(buffer, 0, n));
+        } finally {
+            processes.remove(process);
         }
         return process.waitFor();
     }
