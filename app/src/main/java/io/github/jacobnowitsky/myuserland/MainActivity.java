@@ -101,8 +101,13 @@ public class MainActivity extends Activity {
             });
         });
         screen = this;
+        String storage = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        if (checkSelfPermission(storage) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {storage}, 1);
+        }
+        Backup.start(new File(rootfs, "root"));
         if (log.length() == 0) {
-            print("My Userland 0.7\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
+            print("My Userland 0.8\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
         }
         show();
         refresh();
@@ -145,7 +150,7 @@ public class MainActivity extends Activity {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
-    private static void print(String text) {
+    static void print(String text) {
         main.post(() -> {
             log.append(text);
             // keep the screen log from growing without limit
