@@ -50,6 +50,11 @@ final class Backup {
             String name = path + file.getName();
             if (file.getName().startsWith(".") || Files.isSymbolicLink(file.toPath())) continue;
             if (file.isDirectory()) {
+                // empty folders are copied too
+                File mirror = new File(target, "latest/" + name);
+                if (!mirror.isDirectory() && !mirror.mkdirs()) {
+                    throw new IOException("cannot create " + mirror + ", is storage allowed?");
+                }
                 walk(file, name + "/", target, depth + 1);
             } else if (file.isFile() && file.length() <= LIMIT) {
                 File latest = new File(target, "latest/" + name);
