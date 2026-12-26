@@ -7,10 +7,21 @@ android {
         minSdk 26
         // 28 lets proot run programs stored in the app's own folder
         targetSdk 28
-        versionCode 4
-        versionName '0.4'
+        versionCode 5
+        versionName '0.5'
         buildConfigField 'String', 'UBUNTU_URL', "\"${System.getenv('UBUNTU_URL')}\""
         buildConfigField 'String', 'UBUNTU_SHA256', "\"${System.getenv('UBUNTU_SHA256')}\""
+    }
+    // The permanent key comes from GitHub secrets and is never stored in the repo
+    if (System.getenv('KEYSTORE_FILE')) {
+        signingConfigs {
+            debug {
+                storeFile file(System.getenv('KEYSTORE_FILE'))
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias 'myuserland'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
     }
     buildFeatures { buildConfig true }
     packaging { jniLibs { useLegacyPackaging true } }

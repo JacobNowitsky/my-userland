@@ -73,7 +73,7 @@ public class MainActivity extends Activity {
             });
         });
         refresh(false);
-        print("My Userland 0.4\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
+        print("My Userland 0.5\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
     }
 
     private interface Job { void run() throws Exception; }
