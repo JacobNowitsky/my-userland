@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
         });
         screen = this;
         if (log.length() == 0) {
-            print("My Userland 0.6\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
+            print("My Userland 0.7\n" + (ready.exists() ? "Ubuntu is installed.\n" : "Tap Install.\n"));
         }
         show();
         refresh();
@@ -251,9 +251,21 @@ public class MainActivity extends Activity {
     }
 
     private int ubuntu(String command) throws Exception {
+        // Android has no /dev/shm, so a folder inside Ubuntu stands in for it
+        File shm = new File(rootfs, "tmp/shm");
+        shm.mkdirs();
         List<String> args = new ArrayList<>(Arrays.asList(
-                libs + "/libproot.so", "--link2symlink", "--kill-on-exit", "-0",
-                "-r", rootfs.getPath(), "-b", "/dev", "-b", "/proc", "-b", "/sys", "-w", "/root",
+                libs + "/libproot.so", "--link2symlink", "--sysvipc", "--kill-on-exit", "-0",
+                "-r", rootfs.getPath(), "-b", "/dev", "-b", shm.getPath() + ":/dev/shm",
+                "-b", "/proc", "-b", "/sys", "-w", "/root"));
+        // Some phones hide /proc/stat, which makes tools think /proc is missing
+        if (!new File("/proc/stat").canRead()) {
+            File stat = new File(getFilesDir(), "proc.stat");
+            write(stat, "cpu  1 0 1 1 0 0 0 0 0 0\ncpu0 1 0 1 1 0 0 0 0 0 0\nbtime 0\n");
+            args.add("-b");
+            args.add(stat.getPath() + ":/proc/stat");
+        }
+        args.addAll(Arrays.asList(
                 "/usr/bin/env", "-i", "HOME=/root", "LANG=C.UTF-8",
                 "DEBIAN_FRONTEND=noninteractive",
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
